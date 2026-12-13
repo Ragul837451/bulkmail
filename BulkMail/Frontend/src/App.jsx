@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 
 const API = import.meta.env.VITE_API_URL || '/api';
@@ -19,22 +19,6 @@ export default function App() {
   const [fileName, setFileName] = useState('');
   const [notice, setNotice] = useState(null);
   const [sending, setSending] = useState(false);
-  const [history, setHistory] = useState([]);
-  const [historyError, setHistoryError] = useState('');
-
-  async function loadHistory() {
-    try {
-      const response = await fetch(`${API}/mail/history`);
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || 'Could not load history.');
-      setHistory(data);
-      setHistoryError('');
-    } catch (error) {
-      setHistoryError(error.message);
-    }
-  }
-  useEffect(() => { loadHistory(); }, []);
-
   const invalidCount = useMemo(() => recipients.filter((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)).length, [recipients]);
 
   async function handleFile(event) {
@@ -72,7 +56,6 @@ export default function App() {
       const firstFailure = data.results?.find((result) => result.status === 'failed');
       const detail = firstFailure?.error ? ` First error: ${firstFailure.error}` : '';
       setNotice({ type: data.status === 'sent' ? 'success' : 'error', text: `${data.message}${detail}` });
-      await loadHistory();
     } catch (error) {
       setNotice({ type: 'error', text: error.message });
     } finally {
@@ -103,10 +86,6 @@ export default function App() {
         </form>
       </section>
 
-      <aside className="panel history-panel"><div className="panel-heading"><div><div className="step">DELIVERY LOG</div><h2>Recent sends</h2></div><button className="refresh" onClick={loadHistory} aria-label="Refresh history">↻</button></div>
-        {historyError ? <div className="empty-state"><span className="empty-icon">⌁</span><p>{historyError}</p><small>Check that the API and MongoDB are running.</small></div> : history.length === 0 ? <div className="empty-state"><span className="empty-icon">◷</span><p>Your sent campaigns<br />will show up here.</p><small>History is saved automatically.</small></div> : <div className="history-list">{history.map((item) => <article className="history-item" key={item._id}><div className="history-top"><span className={`status-dot ${item.status}`} />{item.status}<time>{new Date(item.sentAt).toLocaleDateString()}</time></div><h3>{item.subject}</h3><p>{item.recipients.length} recipient{item.recipients.length === 1 ? '' : 's'} <span>·</span> {item.results?.filter((r) => r.status === 'sent').length ?? 0} delivered</p></article>)}</div>}
-        <div className="privacy-note"><span>⌑</span><p><strong>Sent with care</strong><br />Messages are delivered individually, so each recipient’s address stays private.</p></div>
-      </aside>
     </div>
     <footer>Bulk Mail</footer>
   </main>;

@@ -3,7 +3,6 @@ require('dotenv').config();
 const dns = require('node:dns');
 const express = require('express');
 const cors = require('cors');
-const mongoose = require('mongoose');
 const nodemailer = require('nodemailer');
 const fs = require('node:fs');
 
@@ -18,16 +17,6 @@ const allowedOrigins = [...new Set([
 ])];
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json({ limit: '1mb' }));
-
-const mailRecordSchema = new mongoose.Schema({
-  subject: { type: String, required: true, trim: true },
-  body: { type: String, required: true },
-  recipients: [{ type: String, required: true }],
-  status: { type: String, enum: ['sent', 'partial', 'failed'], required: true },
-  results: [{ email: String, status: String, error: String }],
-  sentAt: { type: Date, default: Date.now },
-});
-const MailRecord = mongoose.model('MailRecord', mailRecordSchema);
 
 function getTransporter() {
   const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS } = process.env;
@@ -51,13 +40,7 @@ function getTransporter() {
   });
 }
 
-app.get('/api/health', (_req, res) => res.json({ ok: true, database: mongoose.connection.readyState === 1 }));
-
-async function ensureDatabase() {
-  if (mongoose.connection.readyState === 1) return;
-  if (!process.env.MONGODB_URI) throw new Error('Set MONGODB_URI in the deployment environment.');
-  await mongoose.connect(process.env.MONGODB_URI);
-}
+app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
 app.post('/api/mail/send', async (req, res) => {
   const subject = typeof req.body.subject === 'string' ? req.body.subject.trim() : '';
@@ -74,12 +57,6 @@ app.post('/api/mail/send', async (req, res) => {
   }
   const invalid = recipients.filter((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
   if (invalid.length) return res.status(400).json({ message: 'Invalid email addresses found.', invalid });
-
-  try {
-    await ensureDatabase();
-  } catch (error) {
-    return res.status(503).json({ message: 'Database is unavailable.' });
-  }
 
   let transporter;
   try {
@@ -101,33 +78,14 @@ app.post('/api/mail/send', async (req, res) => {
 
   const sentCount = results.filter((result) => result.status === 'sent').length;
   const status = sentCount === recipients.length ? 'sent' : sentCount ? 'partial' : 'failed';
-  try {
-    const record = await MailRecord.create({ subject, body, recipients, status, results });
-    return res.status(status === 'failed' ? 502 : 200).json({
-      message: `Sent ${sentCount} of ${recipients.length} emails.`,
-      recordId: record.id,
-      status,
-      results,
-    });
-  } catch (error) {
-    console.error('Could not save mail history:', error.message);
-    return res.status(500).json({ message: 'Emails were processed, but saving history failed.', status, results });
-  }
-});
-
-app.get('/api/mail/history', async (_req, res) => {
-  try {
-    await ensureDatabase();
-    const records = await MailRecord.find().sort({ sentAt: -1 }).limit(100).lean();
-    res.json(records);
-  } catch (error) {
-    console.error('Could not load mail history:', error.message);
-    res.status(500).json({ message: 'Could not load mail history.' });
-  }
+  return res.status(status === 'failed' ? 502 : 200).json({
+    message: `Sent ${sentCount} of ${recipients.length} emails.`,
+    status,
+    results,
+  });
 });
 
 async function start() {
-  await ensureDatabase();
   app.listen(port, () => console.log(`Server running on port ${port}`));
 }
 
