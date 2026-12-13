@@ -6,7 +6,6 @@ const cors = require('cors');
 const mongoose = require('mongoose');
 const nodemailer = require('nodemailer');
 const fs = require('node:fs');
-const crypto = require('node:crypto');
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -19,69 +18,6 @@ const allowedOrigins = [...new Set([
 ])];
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json({ limit: '1mb' }));
-
-const SESSION_COOKIE = 'bulkmail_session';
-const SESSION_MAX_AGE = 12 * 60 * 60 * 1000;
-const loginAttempts = new Map();
-const LOGIN_WINDOW = 15 * 60 * 1000;
-function safeEqual(left, right) {
-  const a = Buffer.from(String(left));
-  const b = Buffer.from(String(right));
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-function sessionToken(expiresAt) {
-  const signature = crypto.createHmac('sha256', process.env.SESSION_SECRET).update(String(expiresAt)).digest('base64url');
-  return `${expiresAt}.${signature}`;
-}
-function hasSession(req) {
-  const cookie = req.headers.cookie || '';
-  const token = cookie.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
-  if (!token) return false;
-  const [expiresText, signature] = token.split('.');
-  const expiresAt = Number(expiresText);
-  if (!Number.isSafeInteger(expiresAt) || expiresAt < Date.now() || !signature || !process.env.SESSION_SECRET) return false;
-  return safeEqual(signature, sessionToken(expiresAt).split('.')[1]);
-}
-function requireSession(req, res, next) {
-  if (!process.env.APP_PASSWORD || !process.env.SESSION_SECRET) {
-    return res.status(503).json({ message: 'App authentication is not configured.' });
-  }
-  if (!hasSession(req)) return res.status(401).json({ message: 'Sign in is required.' });
-  return next();
-}
-
-app.post('/api/auth/login', (req, res) => {
-  if (!process.env.APP_PASSWORD || !process.env.SESSION_SECRET) {
-    return res.status(503).json({ message: 'App authentication is not configured.' });
-  }
-  const remoteAddress = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
-  const attempt = loginAttempts.get(remoteAddress);
-  if (attempt && attempt.resetAt > Date.now() && attempt.count >= 5) {
-    return res.status(429).json({ message: 'Too many sign-in attempts. Try again in 15 minutes.' });
-  }
-  if (!safeEqual(req.body?.password || '', process.env.APP_PASSWORD)) {
-    const current = attempt && attempt.resetAt > Date.now() ? attempt : { count: 0, resetAt: Date.now() + LOGIN_WINDOW };
-    loginAttempts.set(remoteAddress, { count: current.count + 1, resetAt: current.resetAt });
-    return res.status(401).json({ message: 'Incorrect password.' });
-  }
-  loginAttempts.delete(remoteAddress);
-  const expiresAt = Date.now() + SESSION_MAX_AGE;
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${sessionToken(expiresAt)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE / 1000}${secure}`);
-  return res.json({ ok: true });
-});
-
-app.get('/api/auth/session', (req, res) => {
-  if (!process.env.APP_PASSWORD || !process.env.SESSION_SECRET) {
-    return res.status(503).json({ message: 'App authentication is not configured.' });
-  }
-  return hasSession(req) ? res.json({ authenticated: true }) : res.status(401).json({ authenticated: false });
-});
-
-app.post('/api/auth/logout', (_req, res) => {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
-  return res.json({ ok: true });
-});
 
 const mailRecordSchema = new mongoose.Schema({
   subject: { type: String, required: true, trim: true },
@@ -123,7 +59,7 @@ async function ensureDatabase() {
   await mongoose.connect(process.env.MONGODB_URI);
 }
 
-app.post('/api/mail/send', requireSession, async (req, res) => {
+app.post('/api/mail/send', async (req, res) => {
   const subject = typeof req.body.subject === 'string' ? req.body.subject.trim() : '';
   const body = typeof req.body.body === 'string' ? req.body.body.trim() : '';
   const recipients = Array.isArray(req.body.recipients)
@@ -179,7 +115,7 @@ app.post('/api/mail/send', requireSession, async (req, res) => {
   }
 });
 
-app.get('/api/mail/history', requireSession, async (_req, res) => {
+app.get('/api/mail/history', async (_req, res) => {
   try {
     await ensureDatabase();
     const records = await MailRecord.find().sort({ sentAt: -1 }).limit(100).lean();
