@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
+const API = import.meta.env.VITE_API_URL || '/api';
 
 function extractEmails(rows) {
   if (!rows.length) return [];
@@ -21,6 +21,10 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const [history, setHistory] = useState([]);
   const [historyError, setHistoryError] = useState('');
+  const [authenticated, setAuthenticated] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
 
   async function loadHistory() {
     try {
@@ -33,9 +37,44 @@ export default function App() {
       setHistoryError(error.message);
     }
   }
-  useEffect(() => { loadHistory(); }, []);
+  useEffect(() => {
+    fetch(`${API}/auth/session`)
+      .then((response) => {
+        setAuthenticated(response.ok);
+        if (response.ok) loadHistory();
+      })
+      .catch(() => setAuthenticated(false))
+      .finally(() => setCheckingSession(false));
+  }, []);
+
+  async function login(event) {
+    event.preventDefault();
+    setLoginError('');
+    try {
+      const response = await fetch(`${API}/auth/login`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: loginPassword }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Sign in failed.');
+      setAuthenticated(true);
+      setLoginPassword('');
+      await loadHistory();
+    } catch (error) {
+      setLoginError(error.message);
+    }
+  }
+
+  async function logout() {
+    await fetch(`${API}/auth/logout`, { method: 'POST' });
+    setAuthenticated(false);
+    setHistory([]);
+  }
 
   const invalidCount = useMemo(() => recipients.filter((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)).length, [recipients]);
+
+  if (checkingSession) return <main className="shell"><p className="empty-state">Checking sign in…</p></main>;
+  if (!authenticated) return <main className="shell login-shell"><header className="topbar"><a className="brand" href="#top"><span className="brand-icon">✉</span><span>Bulk Mail</span></a></header><section className="panel login-panel"><div className="step">PRIVATE WORKSPACE</div><h1>Sign in</h1><p>Enter your app password to open the mail workspace.</p><form onSubmit={login}><label className="field-label" htmlFor="app-password">APP PASSWORD</label><input id="app-password" type="password" autoComplete="current-password" value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} required /><button className="send-button" type="submit">Sign in <span>→</span></button>{loginError && <div className="notice error" role="alert">! <span>{loginError}</span></div>}</form></section></main>;
 
   async function handleFile(event) {
     const file = event.target.files?.[0];
@@ -81,7 +120,7 @@ export default function App() {
   }
 
   return <main className="shell">
-    <header className="topbar"><a className="brand" href="#top"><span className="brand-icon">✉</span><span>Bulk Mail</span></a></header>
+    <header className="topbar"><a className="brand" href="#top"><span className="brand-icon">✉</span><span>Bulk Mail</span></a><button className="refresh" onClick={logout}>Sign out</button></header>
     <section className="intro" id="top"><h1>Send an email</h1><p>Write your message and upload a spreadsheet of recipients.</p></section>
 
     <div className="layout">

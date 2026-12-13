@@ -1,0 +1,16 @@
+{
+  "name": "bulkmail-deployment",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "build": "npm --prefix Frontend run build"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "dotenv": "^16.4.7",
+    "express": "^5.3.0",
+    "mongoose": "^8.9.5",
+    "nodemailer": "^10.6.6"
+  }
+}
